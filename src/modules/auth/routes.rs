@@ -6,7 +6,7 @@ use axum::{
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::{
-    model::{LoginRequest, RegisterRequest, TokenPair},
+    model::{LoginRequest, RefreshRequest, RegisterRequest, TokenPair},
     service,
 };
 use crate::{
@@ -22,6 +22,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(register))
         .routes(routes!(login))
+        .routes(routes!(refresh))
+        .routes(routes!(logout))
 }
 
 /// Tokens must not end up in any cache.
@@ -65,4 +67,35 @@ async fn login(
     ValidJson(request): ValidJson<LoginRequest>,
 ) -> Result<NoStore<Json<TokenPair>>, AppError> {
     Ok(no_store(Json(service::login(&state, request).await?)))
+}
+
+/// Exchange a refresh token for a new pair. Each token works once: using one twice, even in
+/// parallel, revokes the session.
+#[utoipa::path(
+    post,
+    path = "/auth/refresh",
+    tag = "auth",
+    request_body = RefreshRequest,
+    responses(
+        (status = 200, body = TokenPair),
+        (status = 401, description = "`invalid_refresh_token`", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn refresh(
+    State(state): State<AppState>,
+    ValidJson(request): ValidJson<RefreshRequest>,
+) -> Result<NoStore<Json<TokenPair>>, AppError> {
+    Ok(no_store(Json(
+        service::refresh(&state, &request.refresh_token).await?,
+    )))
+}
+
+/// Revoke the session. Access tokens already issued stay valid until they expire.
+#[utoipa::path(post, path = "/auth/logout", tag = "auth", request_body = RefreshRequest, responses((status = 204)))]
+async fn logout(
+    State(state): State<AppState>,
+    ValidJson(request): ValidJson<RefreshRequest>,
+) -> Result<StatusCode, AppError> {
+    service::logout(&state, &request.refresh_token).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

@@ -2,7 +2,7 @@ mod common;
 
 use app::modules::auth::token::RefreshToken;
 use axum::http::StatusCode;
-use common::{PASSWORD, TestApp};
+use common::{PASSWORD, TestApp, Tokens};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -168,4 +168,139 @@ async fn refresh_token_is_stored_only_as_hash(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(stored, RefreshToken::hash(&tokens.refresh));
+}
+
+async fn logged_in(pool: &PgPool) -> (TestApp, Tokens) {
+    let app = TestApp::new(pool.clone());
+    app.register("ann@example.com").await;
+    let tokens = app.login("ann@example.com").await;
+    (app, tokens)
+}
+
+async fn session_is_revoked(pool: &PgPool) -> bool {
+    sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM sessions")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn refresh_rotates_token(pool: PgPool) {
+    let (app, first) = logged_in(&pool).await;
+    let response = app.refresh(&first.refresh).await;
+    assert_eq!(response.headers["cache-control"], "no-store");
+    let second = Tokens::from(response);
+    assert_ne!(first.refresh, second.refresh);
+    let (a, b) = (
+        app.state.tokens.verify(&first.access).unwrap(),
+        app.state.tokens.verify(&second.access).unwrap(),
+    );
+    assert_eq!((a.sub, a.sid), (b.sub, b.sid));
+    assert_eq!(app.refresh(&second.refresh).await.status, 200);
+}
+
+#[sqlx::test]
+async fn reuse_revokes_session_and_persists(pool: PgPool) {
+    let (app, first) = logged_in(&pool).await;
+    let second = Tokens::from(app.refresh(&first.refresh).await);
+    app.refresh(&first.refresh)
+        .await
+        .assert_problem(401, "invalid_refresh_token");
+    assert!(session_is_revoked(&pool).await);
+    app.refresh(&second.refresh)
+        .await
+        .assert_problem(401, "invalid_refresh_token");
+}
+
+#[sqlx::test]
+async fn parallel_refresh_revokes_session(pool: PgPool) {
+    let (app, first) = logged_in(&pool).await;
+    let (a, b) = tokio::join!(app.refresh(&first.refresh), app.refresh(&first.refresh));
+    let (winner, loser) = if a.status == 200 { (a, b) } else { (b, a) };
+    loser.assert_problem(401, "invalid_refresh_token");
+    let issued = Tokens::from(winner);
+    app.refresh(&issued.refresh)
+        .await
+        .assert_problem(401, "invalid_refresh_token");
+}
+
+#[sqlx::test]
+async fn refresh_does_not_extend_session(pool: PgPool) {
+    let (app, tokens) = logged_in(&pool).await;
+    let expiry = async || -> time::OffsetDateTime {
+        sqlx::query_scalar("SELECT expires_at FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = expiry().await;
+    assert_eq!(app.refresh(&tokens.refresh).await.status, 200);
+    assert_eq!(expiry().await, before);
+}
+
+#[sqlx::test]
+async fn expired_session_is_401(pool: PgPool) {
+    let (app, tokens) = logged_in(&pool).await;
+    sqlx::query("UPDATE sessions SET expires_at = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    app.refresh(&tokens.refresh)
+        .await
+        .assert_problem(401, "invalid_refresh_token");
+}
+
+#[sqlx::test]
+async fn inactive_user_cannot_refresh(pool: PgPool) {
+    let (app, tokens) = logged_in(&pool).await;
+    sqlx::query("UPDATE users SET is_active = false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    app.refresh(&tokens.refresh)
+        .await
+        .assert_problem(401, "invalid_refresh_token");
+    let issued: i64 = sqlx::query_scalar("SELECT count(*) FROM refresh_tokens")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(issued, 1);
+}
+
+#[sqlx::test]
+async fn unknown_refresh_token_is_401(pool: PgPool) {
+    TestApp::new(pool)
+        .refresh("unknown")
+        .await
+        .assert_problem(401, "invalid_refresh_token");
+}
+
+#[sqlx::test]
+async fn refresh_uses_the_current_role(pool: PgPool) {
+    let (app, tokens) = logged_in(&pool).await;
+    sqlx::query("UPDATE users SET role = 'admin'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let tokens = Tokens::from(app.refresh(&tokens.refresh).await);
+    assert_eq!(
+        app.state.tokens.verify(&tokens.access).unwrap().role,
+        app::modules::users::model::Role::Admin
+    );
+}
+
+#[sqlx::test]
+async fn logout_revokes_only_its_session(pool: PgPool) {
+    let (app, first) = logged_in(&pool).await;
+    let other = app.login("ann@example.com").await;
+    assert_eq!(app.logout(&first.refresh).await.status, 204);
+    app.refresh(&first.refresh)
+        .await
+        .assert_problem(401, "invalid_refresh_token");
+    assert_eq!(app.refresh(&other.refresh).await.status, 200);
+}
+
+#[sqlx::test]
+async fn logout_is_204_for_unknown_token(pool: PgPool) {
+    assert_eq!(TestApp::new(pool).logout("unknown").await.status, 204);
 }

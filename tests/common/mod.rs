@@ -164,3 +164,21 @@ impl TestApp {
         self.try_login(email, PASSWORD).await.into()
     }
 }
+
+impl TestApp {
+    pub async fn refresh(&self, token: &str) -> TestResponse {
+        self.post(
+            "/api/v1/auth/refresh",
+            serde_json::json!({ "refresh_token": token }),
+        )
+        .await
+    }
+
+    pub async fn logout(&self, token: &str) -> TestResponse {
+        self.post(
+            "/api/v1/auth/logout",
+            serde_json::json!({ "refresh_token": token }),
+        )
+        .await
+    }
+}

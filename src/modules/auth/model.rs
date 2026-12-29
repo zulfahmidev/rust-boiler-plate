@@ -30,6 +30,13 @@ pub struct LoginRequest {
     pub password: SecretString,
 }
 
+#[derive(Deserialize, Validate, ToSchema)]
+pub struct RefreshRequest {
+    #[garde(length(bytes, max = 128))]
+    #[schema(value_type = String)]
+    pub refresh_token: String,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct TokenPair {
     pub access_token: String,
