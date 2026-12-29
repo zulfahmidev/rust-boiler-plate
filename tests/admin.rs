@@ -284,3 +284,71 @@ async fn create_admin_validates_input(_: PgPoolOptions, connect: PgConnectOption
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("password"));
 }
+
+/// The caller's rights can change between the first check and the update, for example while the
+/// request body is still arriving.
+#[sqlx::test]
+async fn deactivated_admin_cannot_restore_access_with_a_pending_request(pool: PgPool) {
+    let admin = Admin::new(&pool).await;
+    let (send_body, body_ready) = tokio::sync::oneshot::channel::<()>();
+    let body = futures_util::stream::once(async move {
+        body_ready.await.unwrap();
+        Ok::<_, std::io::Error>(r#"{"role":"admin","is_active":true}"#)
+    });
+    let request = axum::http::Request::patch(format!("{USERS}/{}", admin.id))
+        .header("authorization", format!("Bearer {}", admin.tokens.access))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from_stream(body))
+        .unwrap();
+    let deactivate = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        sqlx::query("UPDATE users SET is_active = false, role = 'user'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        send_body.send(()).unwrap();
+    };
+    let (response, ()) = tokio::join!(admin.app.send(request), deactivate);
+    response.assert_problem(401, "unauthenticated");
+    let active: bool = sqlx::query_scalar("SELECT is_active FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!active);
+}
+
+#[sqlx::test]
+async fn admins_cannot_demote_each_other_at_once(pool: PgPool) {
+    let app = TestApp::new(pool.clone());
+    let (a, b) = (
+        app.register("a@example.com").await,
+        app.register("b@example.com").await,
+    );
+    for round in 0..5 {
+        sqlx::query("UPDATE users SET role = 'admin'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (as_a, as_b) = (
+            app.login("a@example.com").await,
+            app.login("b@example.com").await,
+        );
+        let demote = async |id: &str, token: &str| {
+            let path = format!("{USERS}/{id}");
+            app.call(
+                Method::PATCH,
+                &path,
+                Some(token),
+                Some(json!({ "role": "user" })),
+            )
+            .await
+            .status
+        };
+        let (first, second) = tokio::join!(demote(&b, &as_a.access), demote(&a, &as_b.access));
+        let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(admins, 1, "round {round}: {first} {second}");
+    }
+}

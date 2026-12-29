@@ -27,11 +27,9 @@ pub fn router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(register))
         .routes(routes!(login))
         .routes(routes!(refresh))
-        .route_layer(from_fn_with_state(state.clone(), limit_by_ip));
-    OpenApiRouter::new()
-        .routes(routes!(logout))
         .routes(routes!(change_password))
-        .merge(limited)
+        .route_layer(from_fn_with_state(state.clone(), limit_by_ip));
+    OpenApiRouter::new().routes(routes!(logout)).merge(limited)
 }
 
 /// Tokens must not end up in any cache.
@@ -121,6 +119,7 @@ async fn logout(
         (status = 204),
         (status = 401, body = Problem, content_type = "application/problem+json"),
         (status = 422, body = Problem, content_type = "application/problem+json"),
+        (status = 429, body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn change_password(
@@ -128,6 +127,7 @@ async fn change_password(
     user: VerifiedUser,
     ValidJson(request): ValidJson<ChangePasswordRequest>,
 ) -> Result<StatusCode, AppError> {
+    state.auth_limiter.check_user(user.id)?;
     service::change_password(&state, user.id, request).await?;
     Ok(StatusCode::NO_CONTENT)
 }

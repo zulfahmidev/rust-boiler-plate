@@ -7,7 +7,7 @@ use axum::{
     extract::ConnectInfo,
     http::{Request, header},
 };
-use common::{TestApp, TestResponse};
+use common::{PASSWORD, TestApp, TestResponse};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -117,4 +117,25 @@ async fn trusted_proxy_separates_clients_despite_spoofing(pool: PgPool) {
     }
     let other = login_from(&app, "10.0.0.1", "x@example.com", Some("3.3.3.3")).await;
     assert_eq!(other.status, 401);
+}
+
+#[sqlx::test]
+async fn password_change_is_limited_per_user_across_ips(pool: PgPool) {
+    let app = app(pool, &[]);
+    app.register("ann@example.com").await;
+    let tokens = app.login("ann@example.com").await;
+    let body =
+        json!({ "current_password": "wrong password", "new_password": PASSWORD }).to_string();
+    let attempt = async |n: u8| {
+        let request = Request::post("/api/v1/users/me/password")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {}", tokens.access))
+            .extension(ConnectInfo(SocketAddr::from(([10, 0, 2, n], 40000))));
+        app.send(request.body(Body::from(body.clone())).unwrap())
+            .await
+    };
+    for n in 0..10 {
+        attempt(n).await.assert_problem(422, "validation_failed");
+    }
+    attempt(99).await.assert_problem(429, "rate_limited");
 }

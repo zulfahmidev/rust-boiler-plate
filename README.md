@@ -10,7 +10,7 @@ You need [rustup](https://rustup.rs), a C compiler, and Docker.
 ```sh
 cp .env.example .env
 docker compose up -d --wait db
-cargo run -- migrate
+SQLX_OFFLINE=true cargo run -- migrate
 cargo run -- serve
 ```
 
@@ -29,7 +29,7 @@ instead, use `docker compose --profile app up --build`.
 | Task | Command | With [just](https://just.systems) |
 |---|---|---|
 | Start PostgreSQL | `docker compose up -d --wait db` | `just db` |
-| Apply migrations | `cargo run -- migrate` | `just migrate` |
+| Apply migrations | `SQLX_OFFLINE=true cargo run -- migrate` | `just migrate` |
 | Run the API | `cargo run -- serve` | `just serve` |
 | Run all tests | `cargo test` | `just test` |
 | Refresh query metadata | `cargo sqlx prepare -- --all-targets` | `just prepare` |
@@ -43,7 +43,8 @@ cargo install cargo-deny --locked --version 0.22.3
 ```
 
 SQLx checks queries against the database in `DATABASE_URL` while compiling, or against the
-committed `.sqlx` directory when `SQLX_OFFLINE=true`. After changing SQL, run the refresh command
+committed `.sqlx` directory when `SQLX_OFFLINE=true`. Migrating needs the latter: until the
+migrations have run, the database does not have the tables the queries refer to. After changing SQL, run the refresh command
 and commit the result. Each test creates its own temporary database, so the role in
 `DATABASE_URL` must be allowed to create databases.
 
@@ -69,7 +70,8 @@ SQL. Three rules keep modules independent:
 
 ### Add a module
 
-1. Add a migration such as `migrations/0003_orders.sql`, then run `cargo run -- migrate`.
+1. Add a migration such as `migrations/0003_orders.sql`, then run
+   `SQLX_OFFLINE=true cargo run -- migrate`.
 2. Copy the shape of `src/modules/users` and declare the module in `src/modules/mod.rs`.
 3. Merge its router in `src/http/mod.rs`.
 4. Pick an extractor for each route: `CurrentUser` trusts the access token, `VerifiedUser` also
@@ -107,7 +109,7 @@ development, and variables that are already set take precedence over it.
 | `REFRESH_TOKEN_TTL_SECS` | 2592000 | counted from login, not extended by refreshing |
 | `ARGON2_MEMORY_KIB`, `ARGON2_ITERATIONS`, `ARGON2_PARALLELISM` | 19456, 2, 1 | OWASP minimum |
 | `HASH_CONCURRENCY` | 4 | hashes running at once |
-| `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | per IP, and per email for login |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | 10 | per IP, per email for login, per user for password changes |
 | `TRUST_PROXY_HEADERS` | false | see below |
 | `TRUSTED_PROXY_HOPS` | 1 | proxies in front of the API |
 | `RUST_LOG` | `info` | |
@@ -145,12 +147,15 @@ applied. Create indexes on large tables concurrently, alone in a file that start
 CREATE INDEX CONCURRENTLY orders_user_id_idx ON orders (user_id);
 ```
 
-If that fails, drop the invalid index it leaves behind before trying again.
+This waits for older transactions to finish, and `MIGRATION_LOCK_TIMEOUT_SECS` applies to that wait
+too, so raise it for this run. If the build fails, drop the invalid index it leaves behind before
+trying again.
 
 ### Database roles
 
-The API does not need permission to change the schema. As the role that runs migrations
-(`app_owner` here), prepare a restricted role before the first migration:
+The API does not need permission to change the schema. Before the first migration, prepare
+a restricted role. Run this as a database administrator, where `app_owner` is the role that runs
+migrations:
 
 ```sql
 CREATE ROLE app_api LOGIN PASSWORD 'change-me';
@@ -159,7 +164,13 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_api;
 ```
 
-If tables already exist, also run
+After the first migration, protect the migration history:
+
+```sql
+REVOKE INSERT, UPDATE, DELETE ON _sqlx_migrations FROM app_api;
+```
+
+If tables already exist, first run
 `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_api;`.
 Then set `DATABASE_URL` to `app_api` and `MIGRATION_DATABASE_URL` to `app_owner`.
 
@@ -175,7 +186,9 @@ Rate limits are kept in memory, so each instance counts separately.
 ### Your responsibilities
 
 - **Backups:** set them up, and test restoring them.
-- **TLS:** terminate it in front of the API, and use `sslmode=verify-full` for the database.
+- **Reverse proxy:** put one in front of the API to terminate TLS and to time out clients that send
+  their headers slowly, which the API itself does not do.
+- **Database TLS:** use `sslmode=verify-full` for the database.
 - **Expired sessions:** delete them periodically, for example daily:
 
   ```sql

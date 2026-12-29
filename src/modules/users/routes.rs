@@ -124,6 +124,6 @@ async fn update_user(
     ValidJson(request): ValidJson<UpdateUserRequest>,
 ) -> Result<Json<User>, AppError> {
     Ok(Json(
-        service::update_access(&state, admin.id, id, request).await?,
+        service::update_access(&state, &admin, id, request).await?,
     ))
 }

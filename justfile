@@ -10,7 +10,7 @@ db:
 
 # Apply pending migrations
 migrate:
-    cargo run -- migrate
+    SQLX_OFFLINE=true cargo run -- migrate
 
 # Run the API
 serve:

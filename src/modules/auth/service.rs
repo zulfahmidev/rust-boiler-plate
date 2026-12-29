@@ -5,7 +5,7 @@ use super::{
     model::{ChangePasswordRequest, LoginRequest, RegisterRequest, TokenPair},
     password::PasswordHasher,
     repo,
-    token::{Claims, RefreshToken},
+    token::RefreshToken,
 };
 use crate::{
     error::AppError,
@@ -107,9 +107,10 @@ pub async fn revoke_all_sessions(conn: &mut PgConnection, user_id: Uuid) -> Resu
 /// Returns the caller's current role, or `None` if the session no longer grants access.
 pub async fn verify_session(
     conn: &mut PgConnection,
-    claims: &Claims,
+    session_id: Uuid,
+    user_id: Uuid,
 ) -> Result<Option<Role>, AppError> {
-    Ok(repo::live_session_role(conn, claims.sid, claims.sub).await?)
+    Ok(repo::live_session_role(conn, session_id, user_id).await?)
 }
 
 pub async fn change_password(

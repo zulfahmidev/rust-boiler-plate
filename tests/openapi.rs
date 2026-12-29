@@ -43,3 +43,15 @@ async fn openapi_lists_every_route() {
     );
     assert_eq!(app.get("/docs/").await.status, 200);
 }
+
+#[tokio::test]
+async fn protected_routes_reject_anonymous_requests() {
+    let app = TestApp::new(unreachable_pool());
+    for (method, path, _) in ROUTES.iter().filter(|(_, _, protected)| *protected) {
+        let method = method.to_uppercase().parse().unwrap();
+        let path = path.replace("{id}", "00000000-0000-0000-0000-000000000000");
+        app.call(method, &path, None, None)
+            .await
+            .assert_problem(401, "unauthenticated");
+    }
+}

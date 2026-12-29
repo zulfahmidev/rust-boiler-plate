@@ -5,7 +5,7 @@ use super::{
     model::{Credentials, NewUser, Role, UpdateUserRequest, User},
     repo,
 };
-use crate::{error::AppError, modules::auth, state::AppState};
+use crate::{error::AppError, http::extract::VerifiedUser, modules::auth, state::AppState};
 
 /// `email` must already be normalized. Uniqueness is left to the index, which has no race.
 pub async fn create(conn: &mut PgConnection, user: NewUser) -> Result<User, AppError> {
@@ -77,7 +77,7 @@ pub async fn list(
 
 pub async fn update_access(
     state: &AppState,
-    admin_id: Uuid,
+    admin: &VerifiedUser,
     id: Uuid,
     request: UpdateUserRequest,
 ) -> Result<User, AppError> {
@@ -87,10 +87,18 @@ pub async fn update_access(
             "must contain role or is_active",
         ));
     }
-    if id == admin_id && (request.role == Some(Role::User) || request.is_active == Some(false)) {
+    if id == admin.id && (request.role == Some(Role::User) || request.is_active == Some(false)) {
         return Err(AppError::Conflict("cannot_modify_self"));
     }
     let mut tx = state.db.begin().await?;
+    // The extractor's check may be out of date by now: the body can arrive much later, and another
+    // administrator may be removing this one. Check again while both rows are locked.
+    repo::lock(&mut tx, &[admin.id, id]).await?;
+    match auth::verify_session(&mut tx, admin.session_id, admin.id).await? {
+        Some(Role::Admin) => {}
+        Some(Role::User) => return Err(AppError::Forbidden),
+        None => return Err(AppError::Unauthorized("unauthenticated")),
+    }
     let user = repo::update_access(&mut tx, id, request.role, request.is_active)
         .await?
         .ok_or(AppError::NotFound)?;

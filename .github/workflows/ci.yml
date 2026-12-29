@@ -73,7 +73,8 @@ jobs:
       - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: sqlx-cli@0.9.1
-      - run: sqlx migrate run
+      # As in the README quick start: the database is still empty here.
+      - run: SQLX_OFFLINE=true cargo run --locked -- migrate
       - run: cargo sqlx prepare --check -- --all-targets
 
   deny:

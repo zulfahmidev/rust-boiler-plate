@@ -134,7 +134,7 @@ impl FromRequestParts<AppState> for VerifiedUser {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
         let claims = claims(parts, state)?;
         let mut conn = state.db.acquire().await?;
-        let role = auth::verify_session(&mut conn, &claims)
+        let role = auth::verify_session(&mut conn, claims.sid, claims.sub)
             .await?
             .ok_or(UNAUTHENTICATED)?;
         Ok(Self {

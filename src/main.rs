@@ -45,19 +45,17 @@ enum Command {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let vars = config::load_vars()?;
+    telemetry::init(&vars)?;
     match cli.command {
         Command::Serve => {
             let config = config::ServeConfig::from_vars(&vars)?;
-            telemetry::init(config.env);
             serve(config).await?;
         }
         Command::Migrate => {
-            telemetry::init(config::Environment::from_vars(&vars)?);
             db::migrate(&config::MigrateConfig::from_vars(&vars)?).await?;
             tracing::info!("database is up to date");
         }
         Command::CreateAdmin { email, name } => {
-            telemetry::init(config::Environment::from_vars(&vars)?);
             create_admin(&config::CreateAdminConfig::from_vars(&vars)?, &email, &name).await?;
         }
     }

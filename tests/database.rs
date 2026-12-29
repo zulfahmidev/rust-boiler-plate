@@ -5,6 +5,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use app::{
     config::{DatabaseConfig, MigrateConfig},
     db,
+    error::AppError,
 };
 use common::{TestApp, unreachable_pool};
 use sqlx::{
@@ -52,6 +53,10 @@ async fn exhausted_pool_is_503(options: PgPoolOptions, connect: PgConnectOptions
     app.get("/health/ready")
         .await
         .assert_problem(503, "unavailable");
+    // Readiness turns every error into 503, so an ordinary endpoint has to prove the mapping.
+    app.try_login("ann@example.com", "any password")
+        .await
+        .assert_problem(503, "unavailable");
     drop(held);
     assert_eq!(app.get("/health/ready").await.status, 200);
 }
@@ -70,6 +75,7 @@ async fn connection_has_statement_timeout(_: PgPoolOptions, connect: PgConnectOp
         .await
         .unwrap_err();
     assert_eq!(error.as_database_error().unwrap().code().unwrap(), "57014");
+    assert!(matches!(AppError::from(error), AppError::Unavailable));
     pool.close().await;
 }
 

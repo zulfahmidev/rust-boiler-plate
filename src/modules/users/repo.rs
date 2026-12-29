@@ -132,3 +132,14 @@ pub async fn update_access(
     .fetch_optional(conn)
     .await
 }
+
+/// Locks in ID order, so two administrators changing each other cannot deadlock.
+pub async fn lock(conn: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<()> {
+    sqlx::query!(
+        "SELECT id FROM users WHERE id = ANY($1) ORDER BY id FOR UPDATE",
+        ids
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(())
+}

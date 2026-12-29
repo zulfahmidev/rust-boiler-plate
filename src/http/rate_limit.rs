@@ -14,12 +14,14 @@ use axum::{
     response::Response,
 };
 use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter, clock::Clock};
+use uuid::Uuid;
 
 use crate::{config::RateLimitConfig, error::AppError, state::AppState};
 
 pub struct AuthLimiter {
     by_ip: DefaultKeyedRateLimiter<IpAddr>,
     by_email: DefaultKeyedRateLimiter<String>,
+    by_user: DefaultKeyedRateLimiter<Uuid>,
 }
 
 impl AuthLimiter {
@@ -28,6 +30,7 @@ impl AuthLimiter {
         Self {
             by_ip: RateLimiter::keyed(quota),
             by_email: RateLimiter::keyed(quota),
+            by_user: RateLimiter::keyed(quota),
         }
     }
 
@@ -40,12 +43,19 @@ impl AuthLimiter {
         check(&self.by_email, &email.to_owned())
     }
 
+    /// For signed-in callers who submit a password, which costs a hash and allows guessing.
+    pub fn check_user(&self, user_id: Uuid) -> Result<(), AppError> {
+        check(&self.by_user, &user_id)
+    }
+
     /// Frees entries that are back at full quota; otherwise memory grows with every new key.
     pub fn evict_stale(&self) {
         self.by_ip.retain_recent();
         self.by_ip.shrink_to_fit();
         self.by_email.retain_recent();
         self.by_email.shrink_to_fit();
+        self.by_user.retain_recent();
+        self.by_user.shrink_to_fit();
     }
 }
 
