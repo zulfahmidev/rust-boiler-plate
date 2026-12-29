@@ -1,0 +1,8 @@
+# Only what the build needs. In particular, .env never enters the image.
+*
+!.sqlx
+!Cargo.lock
+!Cargo.toml
+!build.rs
+!migrations
+!src

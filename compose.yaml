@@ -18,5 +18,29 @@ services:
       timeout: 3s
       retries: 30
 
+  # `docker compose --profile app up --build` also runs the API in a container.
+  migrate:
+    profiles: [app]
+    build: .
+    command: [migrate]
+    environment:
+      DATABASE_URL: postgres://app:app@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    profiles: [app]
+    build: .
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgres://app:app@db:5432/app
+      JWT_SECRET: development-only-secret-change-me-please
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   db-data:
