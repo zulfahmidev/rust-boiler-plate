@@ -123,3 +123,44 @@ impl TestApp {
         self.call(Method::POST, path, None, Some(body)).await
     }
 }
+
+pub const PASSWORD: &str = "correct horse battery";
+
+pub struct Tokens {
+    pub access: String,
+    pub refresh: String,
+}
+
+impl From<TestResponse> for Tokens {
+    #[track_caller]
+    fn from(response: TestResponse) -> Self {
+        assert_eq!(response.status, 200, "{}", response.body);
+        let token = |name: &str| response.body[name].as_str().unwrap().to_owned();
+        Self {
+            access: token("access_token"),
+            refresh: token("refresh_token"),
+        }
+    }
+}
+
+impl TestApp {
+    /// Registers a user and returns its ID.
+    pub async fn register(&self, email: &str) -> String {
+        let body = serde_json::json!({ "email": email, "name": "Test User", "password": PASSWORD });
+        let response = self.post("/api/v1/auth/register", body).await;
+        assert_eq!(response.status, 201, "{}", response.body);
+        response.body["id"].as_str().unwrap().to_owned()
+    }
+
+    pub async fn try_login(&self, email: &str, password: &str) -> TestResponse {
+        self.post(
+            "/api/v1/auth/login",
+            serde_json::json!({ "email": email, "password": password }),
+        )
+        .await
+    }
+
+    pub async fn login(&self, email: &str) -> Tokens {
+        self.try_login(email, PASSWORD).await.into()
+    }
+}

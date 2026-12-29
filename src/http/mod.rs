@@ -10,12 +10,19 @@ use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::{config::HttpConfig, error::AppError, modules::health, state::AppState};
+use crate::{
+    config::HttpConfig,
+    error::AppError,
+    modules::{auth, health},
+    state::AppState,
+};
 
+/// New modules are registered here.
 pub fn router(state: AppState) -> Router {
     let config = state.config.clone();
     let (routes, openapi) = OpenApiRouter::with_openapi(openapi::ApiDoc::openapi())
         .merge(health::router())
+        .nest("/api/v1", auth::router())
         .split_for_parts();
 
     let mut router = routes.with_state(state);
