@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    ports:
+      # Loopback only: these credentials are for development.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # PostgreSQL 18 images keep data in a versioned directory below this path.
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the temporary server used during initialization is socket-only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app", "-d", "app"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:

@@ -1,4 +1,4 @@
-use app::{config, telemetry};
+use app::{config, db, telemetry};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -12,6 +12,8 @@ struct Cli {
 enum Command {
     /// Validate the configuration and run the HTTP server
     Serve,
+    /// Apply pending database migrations
+    Migrate,
 }
 
 #[tokio::main]
@@ -23,6 +25,11 @@ async fn main() -> anyhow::Result<()> {
             let config = config::ServeConfig::from_vars(&vars)?;
             telemetry::init(config.env);
             tracing::info!(addr = %config.http.addr, "configuration is valid");
+        }
+        Command::Migrate => {
+            telemetry::init(config::Environment::from_vars(&vars)?);
+            db::migrate(&config::MigrateConfig::from_vars(&vars)?).await?;
+            tracing::info!("database is up to date");
         }
     }
     Ok(())
