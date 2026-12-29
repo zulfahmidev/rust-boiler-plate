@@ -6,12 +6,12 @@ use axum::{
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::{
-    model::{LoginRequest, RefreshRequest, RegisterRequest, TokenPair},
+    model::{ChangePasswordRequest, LoginRequest, RefreshRequest, RegisterRequest, TokenPair},
     service,
 };
 use crate::{
     error::{AppError, Problem},
-    http::extract::ValidJson,
+    http::extract::{ValidJson, VerifiedUser},
     modules::users::model::User,
     state::AppState,
 };
@@ -24,6 +24,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(login))
         .routes(routes!(refresh))
         .routes(routes!(logout))
+        .routes(routes!(change_password))
 }
 
 /// Tokens must not end up in any cache.
@@ -97,5 +98,27 @@ async fn logout(
     ValidJson(request): ValidJson<RefreshRequest>,
 ) -> Result<StatusCode, AppError> {
     service::logout(&state, &request.refresh_token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Change the password and sign out everywhere, including the current session.
+#[utoipa::path(
+    post,
+    path = "/users/me/password",
+    tag = "users",
+    security(("bearer" = [])),
+    request_body = ChangePasswordRequest,
+    responses(
+        (status = 204),
+        (status = 401, body = Problem, content_type = "application/problem+json"),
+        (status = 422, body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn change_password(
+    State(state): State<AppState>,
+    user: VerifiedUser,
+    ValidJson(request): ValidJson<ChangePasswordRequest>,
+) -> Result<StatusCode, AppError> {
+    service::change_password(&state, user.id, request).await?;
     Ok(StatusCode::NO_CONTENT)
 }

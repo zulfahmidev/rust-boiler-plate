@@ -2,9 +2,9 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    model::{LoginRequest, RegisterRequest, TokenPair},
+    model::{ChangePasswordRequest, LoginRequest, RegisterRequest, TokenPair},
     repo,
-    token::RefreshToken,
+    token::{Claims, RefreshToken},
 };
 use crate::{
     error::AppError,
@@ -92,6 +92,44 @@ pub async fn logout(state: &AppState, raw_token: &str) -> Result<(), AppError> {
 /// Call this in the same transaction as the change that makes existing sessions invalid.
 pub async fn revoke_all_sessions(conn: &mut PgConnection, user_id: Uuid) -> Result<(), AppError> {
     Ok(repo::revoke_all_sessions(conn, user_id).await?)
+}
+
+/// Returns the caller's current role, or `None` if the session no longer grants access.
+pub async fn verify_session(
+    conn: &mut PgConnection,
+    claims: &Claims,
+) -> Result<Option<Role>, AppError> {
+    Ok(repo::live_session_role(conn, claims.sid, claims.sub).await?)
+}
+
+pub async fn change_password(
+    state: &AppState,
+    user_id: Uuid,
+    request: ChangePasswordRequest,
+) -> Result<(), AppError> {
+    let old_hash = {
+        let mut conn = state.db.acquire().await?;
+        users::password_hash(&mut conn, user_id)
+            .await?
+            .ok_or(AppError::Unauthorized("unauthenticated"))?
+    };
+    if !state
+        .passwords
+        .verify(request.current_password, Some(old_hash.clone()))
+        .await?
+    {
+        return Err(AppError::invalid_field("current_password", "is incorrect"));
+    }
+    let new_hash = state.passwords.hash(request.new_password).await?;
+
+    let mut tx = state.db.begin().await?;
+    // Another change may have landed while hashing; the password just verified is then stale.
+    if !users::replace_password_hash(&mut tx, user_id, &old_hash, &new_hash).await? {
+        return Err(AppError::Conflict("password_changed"));
+    }
+    revoke_all_sessions(&mut tx, user_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn issue_pair(

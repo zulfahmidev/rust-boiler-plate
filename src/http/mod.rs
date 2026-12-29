@@ -13,7 +13,7 @@ use utoipa_swagger_ui::SwaggerUi;
 use crate::{
     config::HttpConfig,
     error::AppError,
-    modules::{auth, health},
+    modules::{auth, health, users},
     state::AppState,
 };
 
@@ -22,7 +22,7 @@ pub fn router(state: AppState) -> Router {
     let config = state.config.clone();
     let (routes, openapi) = OpenApiRouter::with_openapi(openapi::ApiDoc::openapi())
         .merge(health::router())
-        .nest("/api/v1", auth::router())
+        .nest("/api/v1", auth::router().merge(users::router()))
         .split_for_parts();
 
     let mut router = routes.with_state(state);

@@ -105,3 +105,20 @@ pub async fn revoke_all_sessions(conn: &mut PgConnection, user_id: Uuid) -> sqlx
     .await?;
     Ok(())
 }
+
+/// The user's current role, if the session is live and the account is active.
+pub async fn live_session_role(
+    conn: &mut PgConnection,
+    session_id: Uuid,
+    user_id: Uuid,
+) -> sqlx::Result<Option<Role>> {
+    sqlx::query_scalar!(
+        r#"SELECT u.role AS "role: Role"
+           FROM sessions s JOIN users u ON u.id = s.user_id
+           WHERE s.id = $1 AND u.id = $2 AND u.is_active AND s.revoked_at IS NULL AND s.expires_at > now()"#,
+        session_id,
+        user_id,
+    )
+    .fetch_optional(conn)
+    .await
+}

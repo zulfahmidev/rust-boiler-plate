@@ -1,7 +1,10 @@
+use garde::Validate;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
+
+use crate::validation::{deserialize_trimmed, no_nul};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -37,4 +40,11 @@ pub struct NewUser {
     pub name: String,
     pub password_hash: String,
     pub role: Role,
+}
+
+#[derive(Deserialize, Validate, ToSchema)]
+pub struct UpdateProfileRequest {
+    #[serde(deserialize_with = "deserialize_trimmed")]
+    #[garde(length(chars, min = 1, max = 100), custom(no_nul))]
+    pub name: String,
 }
