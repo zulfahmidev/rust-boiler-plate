@@ -3,6 +3,7 @@ pub mod db;
 pub mod error;
 pub mod http;
 pub mod modules;
+pub mod server;
 pub mod state;
 pub mod telemetry;
 pub mod validation;

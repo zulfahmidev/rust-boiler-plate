@@ -4,16 +4,20 @@ use anyhow::{Context, bail, ensure};
 use app::{
     config, db,
     error::AppError,
+    http,
     modules::{
         auth::{self, model::RegisterRequest, password::PasswordHasher},
         users::model::Role,
     },
+    server,
+    state::AppState,
     telemetry,
     validation::normalize_email,
 };
 use clap::{Parser, Subcommand};
 use garde::Validate;
 use secrecy::SecretString;
+use tokio::net::TcpListener;
 
 #[derive(Parser)]
 #[command(version, about = "HTTP API backend")]
@@ -45,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve => {
             let config = config::ServeConfig::from_vars(&vars)?;
             telemetry::init(config.env);
-            tracing::info!(addr = %config.http.addr, "configuration is valid");
+            serve(config).await?;
         }
         Command::Migrate => {
             telemetry::init(config::Environment::from_vars(&vars)?);
@@ -58,6 +62,20 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+async fn serve(config: config::ServeConfig) -> anyhow::Result<()> {
+    let shutdown = server::shutdown_signal()?;
+    let pool = db::connect(&config.database)
+        .await
+        .context("could not connect to the database")?;
+    let listener = TcpListener::bind(config.http.addr)
+        .await
+        .context("could not bind HTTP_ADDR")?;
+    let state = AppState::new(config, pool)?;
+    tokio::spawn(server::evict_rate_limits(state.clone()));
+    tracing::info!(addr = %listener.local_addr()?, "listening");
+    server::run(listener, http::router(state.clone()), state, shutdown).await
 }
 
 async fn create_admin(
