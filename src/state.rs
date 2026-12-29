@@ -4,6 +4,7 @@ use sqlx::PgPool;
 
 use crate::{
     config::ServeConfig,
+    http::rate_limit::AuthLimiter,
     modules::auth::{password::PasswordHasher, token::TokenIssuer},
 };
 
@@ -15,6 +16,7 @@ pub struct AppState {
     pub ready: Arc<AtomicBool>,
     pub passwords: PasswordHasher,
     pub tokens: TokenIssuer,
+    pub auth_limiter: Arc<AuthLimiter>,
 }
 
 impl AppState {
@@ -22,6 +24,7 @@ impl AppState {
         Ok(Self {
             passwords: PasswordHasher::new(&config.auth.argon2, config.auth.hash_concurrency)?,
             tokens: TokenIssuer::new(&config.auth)?,
+            auth_limiter: Arc::new(AuthLimiter::new(&config.rate_limit)),
             db,
             config: Arc::new(config),
             ready: Arc::new(AtomicBool::new(true)),

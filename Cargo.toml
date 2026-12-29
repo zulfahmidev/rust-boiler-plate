@@ -23,6 +23,7 @@ clap = { version = "4", features = ["derive"] }
 dotenvy = "0.15"
 garde = { version = "0.23", features = ["derive", "email"] }
 getrandom = "0.4.4"
+governor = "0.10"
 # aws_lc_rs rather than rust_crypto, which pulls in the rsa crate (RUSTSEC-2023-0071).
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 rpassword = "8.0.0"

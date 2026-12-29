@@ -4,6 +4,7 @@ pub mod extract;
 mod middleware;
 mod openapi;
 pub mod pagination;
+pub mod rate_limit;
 
 use axum::{Router, extract::DefaultBodyLimit, http::StatusCode, middleware::from_fn};
 use tower_http::{catch_panic::CatchPanicLayer, timeout::TimeoutLayer};
@@ -23,7 +24,7 @@ pub fn router(state: AppState) -> Router {
     let config = state.config.clone();
     let (routes, openapi) = OpenApiRouter::with_openapi(openapi::ApiDoc::openapi())
         .merge(health::router())
-        .nest("/api/v1", auth::router().merge(users::router()))
+        .nest("/api/v1", auth::router(&state).merge(users::router()))
         .split_for_parts();
 
     let mut router = routes.with_state(state);

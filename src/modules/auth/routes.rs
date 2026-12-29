@@ -2,6 +2,7 @@ use axum::{
     Json,
     extract::State,
     http::{HeaderName, StatusCode, header},
+    middleware::from_fn_with_state,
 };
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -11,20 +12,26 @@ use super::{
 };
 use crate::{
     error::{AppError, Problem},
-    http::extract::{ValidJson, VerifiedUser},
+    http::{
+        extract::{ValidJson, VerifiedUser},
+        rate_limit::limit_by_ip,
+    },
     modules::users::model::User,
     state::AppState,
 };
 
 type NoStore<T> = ([(HeaderName, &'static str); 1], T);
 
-pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
+pub fn router(state: &AppState) -> OpenApiRouter<AppState> {
+    let limited = OpenApiRouter::new()
         .routes(routes!(register))
         .routes(routes!(login))
         .routes(routes!(refresh))
+        .route_layer(from_fn_with_state(state.clone(), limit_by_ip));
+    OpenApiRouter::new()
         .routes(routes!(logout))
         .routes(routes!(change_password))
+        .merge(limited)
 }
 
 /// Tokens must not end up in any cache.
@@ -61,12 +68,14 @@ async fn register(
     responses(
         (status = 200, body = TokenPair),
         (status = 401, description = "`invalid_credentials`", body = Problem, content_type = "application/problem+json"),
+        (status = 429, body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn login(
     State(state): State<AppState>,
     ValidJson(request): ValidJson<LoginRequest>,
 ) -> Result<NoStore<Json<TokenPair>>, AppError> {
+    state.auth_limiter.check_email(&request.email)?;
     Ok(no_store(Json(service::login(&state, request).await?)))
 }
 
