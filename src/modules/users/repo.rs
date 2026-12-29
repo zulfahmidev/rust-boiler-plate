@@ -95,3 +95,40 @@ pub async fn replace_password_hash(
     .await?;
     Ok(result.rows_affected() == 1)
 }
+
+/// Newest first: UUIDv7 IDs sort by creation time.
+pub async fn list(
+    conn: &mut PgConnection,
+    before: Option<Uuid>,
+    limit: i64,
+) -> sqlx::Result<Vec<User>> {
+    sqlx::query_as!(
+        User,
+        r#"SELECT id, email, name, role AS "role: Role", is_active, created_at, updated_at
+           FROM users WHERE $1::uuid IS NULL OR id < $1 ORDER BY id DESC LIMIT $2"#,
+        before,
+        limit,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+pub async fn update_access(
+    conn: &mut PgConnection,
+    id: Uuid,
+    role: Option<Role>,
+    is_active: Option<bool>,
+) -> sqlx::Result<Option<User>> {
+    sqlx::query_as!(
+        User,
+        r#"UPDATE users
+           SET role = COALESCE($2, role), is_active = COALESCE($3, is_active), updated_at = now()
+           WHERE id = $1
+           RETURNING id, email, name, role AS "role: Role", is_active, created_at, updated_at"#,
+        id,
+        role as Option<Role>,
+        is_active,
+    )
+    .fetch_optional(conn)
+    .await
+}

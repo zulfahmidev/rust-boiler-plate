@@ -48,3 +48,12 @@ pub struct UpdateProfileRequest {
     #[garde(length(chars, min = 1, max = 100), custom(no_nul))]
     pub name: String,
 }
+
+/// Omitted fields stay unchanged.
+#[derive(Deserialize, Validate, ToSchema)]
+pub struct UpdateUserRequest {
+    #[garde(skip)]
+    pub role: Option<Role>,
+    #[garde(skip)]
+    pub is_active: Option<bool>,
+}

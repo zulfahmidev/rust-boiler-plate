@@ -1,8 +1,9 @@
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{
     model::{ChangePasswordRequest, LoginRequest, RegisterRequest, TokenPair},
+    password::PasswordHasher,
     repo,
     token::{Claims, RefreshToken},
 };
@@ -19,15 +20,24 @@ const INVALID_CREDENTIALS: AppError = AppError::Unauthorized("invalid_credential
 const INVALID_REFRESH_TOKEN: AppError = AppError::Unauthorized("invalid_refresh_token");
 
 pub async fn register(state: &AppState, request: RegisterRequest) -> Result<User, AppError> {
+    create_account(&state.db, &state.passwords, request, Role::User).await
+}
+
+pub async fn create_account(
+    db: &PgPool,
+    passwords: &PasswordHasher,
+    request: RegisterRequest,
+    role: Role,
+) -> Result<User, AppError> {
     // Hash before taking a connection: it is slow, and the pool is small.
-    let password_hash = state.passwords.hash(request.password).await?;
+    let password_hash = passwords.hash(request.password).await?;
     let user = NewUser {
         email: request.email,
         name: request.name,
         password_hash,
-        role: Role::User,
+        role,
     };
-    users::create(&mut *state.db.acquire().await?, user).await
+    users::create(&mut *db.acquire().await?, user).await
 }
 
 /// Every failure looks the same and costs one hash, so accounts cannot be probed.

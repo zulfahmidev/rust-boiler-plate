@@ -6,4 +6,4 @@ mod service;
 pub mod token;
 
 pub use routes::router;
-pub use service::{revoke_all_sessions, verify_session};
+pub use service::{create_account, revoke_all_sessions, verify_session};

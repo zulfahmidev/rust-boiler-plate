@@ -3,6 +3,7 @@
 pub mod extract;
 mod middleware;
 mod openapi;
+pub mod pagination;
 
 use axum::{Router, extract::DefaultBodyLimit, http::StatusCode, middleware::from_fn};
 use tower_http::{catch_panic::CatchPanicLayer, timeout::TimeoutLayer};
